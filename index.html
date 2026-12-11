@@ -1,1 +1,83 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>วิเคราะห์หมากรุก</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<style>
+  body{font-family:sans-serif;max-width:700px;margin:auto;padding:12px}
+  textarea{width:100%;height:140px;font-size:16px}
+  button{font-size:18px;padding:10px 20px;margin:8px 0}
+  .blunder{color:#c0392b;font-weight:bold}
+  .mistake{color:#e67e22;font-weight:bold}
+  .inacc{color:#b7950b}
+</style>
+</head>
+<body>
+<h2>วิเคราะห์หมากรุกจาก PGN</h2>
+<textarea id="pgn" placeholder="วาง PGN ที่นี่"></textarea><br>
+<button id="go">วิเคราะห์</button>
+<div id="status"></div>
+<div id="out"></div>
+
+<script>
 const ENGINE = 'stockfish.wasm.js';
+const DEPTH = 12;
+const worker = new Worker(ENGINE);
+
+// ประเมินตำแหน่งเดียว คืนค่า centipawn มุมมองฝ่ายขาว
+function evaluate(fen) {
+  return new Promise(resolve => {
+    let score = 0;
+    const turn = fen.split(' ')[1];
+    worker.onmessage = e => {
+      const line = typeof e.data === 'string' ? e.data : '';
+      const m = line.match(/score (cp|mate) (-?\d+)/);
+      if (m) {
+        let v = m[1] === 'cp' ? +m[2] : (m[2] > 0 ? 10000 : -10000);
+        score = turn === 'w' ? v : -v;
+      }
+      if (line.startsWith('bestmove')) resolve(score);
+    };
+    worker.postMessage('position fen ' + fen);
+    worker.postMessage('go depth ' + DEPTH);
+  });
+}
+
+document.getElementById('go').onclick = async () => {
+  const game = new Chess();
+  if (!game.load_pgn(document.getElementById('pgn').value)) {
+    alert('อ่าน PGN ไม่ได้'); return;
+  }
+  const moves = game.history();
+  const board = new Chess();
+  const status = document.getElementById('status');
+  const out = document.getElementById('out');
+  out.innerHTML = '';
+
+  worker.postMessage('uci');
+  let prev = await evaluate(board.fen());
+
+  for (let i = 0; i < moves.length; i++) {
+    const mover = board.turn();
+    board.move(moves[i]);
+    const cur = await evaluate(board.fen());
+    const loss = mover === 'w' ? prev - cur : cur - prev;
+    let cls = '', label = '';
+    if (loss >= 300) { cls = 'blunder'; label = 'พลาดหนัก (Blunder)'; }
+    else if (loss >= 150) { cls = 'mistake'; label = 'พลาด (Mistake)'; }
+    else if (loss >= 70) { cls = 'inacc'; label = 'ไม่แม่นยำ (Inaccuracy)'; }
+    if (label) {
+      const no = Math.floor(i / 2) + 1;
+      out.innerHTML += `<p class="${cls}">${no}${mover==='w'?'.':'...'} ${moves[i]} — ${label}, เสียไป ${(loss/100).toFixed(1)} เบี้ย</p>`;
+    }
+    status.textContent = `วิเคราะห์แล้ว ${i+1}/${moves.length} ตา`;
+    prev = cur;
+  }
+  status.textContent = 'เสร็จแล้ว';
+  if (!out.innerHTML) out.innerHTML = '<p>ไม่พบตาที่พลาดชัดเจน</p>';
+};
+</script>
+</body>
+</html>
